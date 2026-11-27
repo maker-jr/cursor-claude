@@ -77,7 +77,13 @@ export function applyThinkingAndEffort(
           : DEFAULT_BUDGET_TOKENS
       body.thinking = { type: 'enabled', budget_tokens: budgetTokens }
     } else {
-      body.thinking = { type: 'adaptive' }
+      // Keep a client's adaptive options (display, block_binding); fields of
+      // any other mode (e.g. budget_tokens) would be a 400 under adaptive.
+      const existing = body.thinking as Record<string, unknown> | undefined
+      body.thinking =
+        existing?.type === 'adaptive'
+          ? { ...existing }
+          : { type: 'adaptive' }
     }
   }
 

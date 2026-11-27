@@ -16,8 +16,6 @@ export const OPENAI_ONLY_BODY_KEYS = [
   'service_tier',
   'store',
   'web_search_options',
-  // Cursor's model-fallback list; Anthropic rejects it as an extra input.
-  'fallbacks',
 ] as const
 
 // Sampling params were removed on Opus 4.7+ and the entire Claude 5 family —

@@ -135,4 +135,27 @@ describe('stream converter', () => {
     expect(text).toBe('Hello, world!')
     expect(results.at(-1)?.type).toBe('done')
   })
+  it('records a server-side refusal fallback and streams the fallback model reply', () => {
+    const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`
+    const sse = [
+      ev({ type: 'message_start', message: { id: 'msg_1', model: 'claude-opus-4-8', usage: { input_tokens: 5, output_tokens: 0 } } }),
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'fallback', from: { model: 'claude-fable-5-2' }, to: { model: 'claude-opus-4-8' } } }),
+      ev({ type: 'content_block_stop', index: 0 }),
+      ev({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+      ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'hello' } }),
+      ev({ type: 'content_block_stop', index: 1 }),
+      ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } }),
+      ev({ type: 'message_stop' }),
+    ].join('')
+    const state = createConverterState()
+    const results = processChunk(state, sse)
+    const chunks = results.filter((r) => r.type === 'chunk').map((r) => r.data!)
+    const text = chunks
+      .map((c) => c.choices[0].delta.content)
+      .filter((t): t is string => typeof t === 'string')
+      .join('')
+    expect(text).toBe('hello')
+    expect(state.stats.fallbacks).toEqual(['claude-fable-5-2 -> claude-opus-4-8'])
+    expect(results.at(-1)?.type).toBe('done')
+  })
 })

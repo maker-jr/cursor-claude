@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-11-27
+
+### Added
+
+- **Refusal fallbacks and thinking-history protection from Cursor now work.** Cursor sends two Anthropic beta fields that the API only accepts alongside their `anthropic-beta` header; the proxy forwarded the fields without it, so requests failed with `400 ... Extra inputs are not permitted`. The proxy now adds the matching beta when the model accepts the field and strips the field otherwise:
+  - **`fallbacks`** (`server-side-fallback-2026-07-01`): when Fable, Mythos, Opus 5.x or Sonnet 5.5 declines a request on safety grounds, the API re-runs it on a fallback model in the same call instead of ending the turn with a refusal. Stripped on Haiku 5.5, Sonnet 5 and 4.x models. Fallbacks are listed in the `response summary` log line.
+  - **`thinking.block_binding`** (`thinking-binding-controls-2026-08-01`): lets Cursor choose what happens when a replayed thinking block no longer matches an edited conversation (e.g. drop the block instead of failing with a 400). Kept only with adaptive thinking.
+- If the API still rejects either field, the proxy logs a warning and retries once without it rather than failing the request.
+
+### Changed
+
+- `fallbacks` is no longer stripped (1.6.1 removed it to stop the 400).
+- A `-thinking` model-name suffix no longer discards client-sent adaptive thinking options (`display`, `block_binding`).
+
+[1.7.0]: https://github.com/maker-jr/cursor-claude/releases/tag/v1.7.0
+
 ## [1.6.1] - 2026-11-26
 
 ### Fixed

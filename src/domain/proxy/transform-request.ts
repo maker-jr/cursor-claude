@@ -7,6 +7,7 @@ import {
 } from './policies'
 import { applyThinkingDisplay } from './extended-thinking'
 import { applyFastMode, type FastModeResult } from './fast-mode'
+import { applyBetaFeatures, type BetaFeaturesResult } from './beta-features'
 import type { AnthropicRequestBody } from './types'
 
 export function stripOpenAiOnlyFields(body: Record<string, unknown>): void {
@@ -70,6 +71,9 @@ export interface TransformRequestResult {
   body: AnthropicRequestBody
   transformToOpenAIFormat: boolean
   fastMode: FastModeResult
+  betaFeatures: BetaFeaturesResult
+  /** Every extra anthropic-beta value this request needs. */
+  betas: string[]
 }
 
 // Normalize an incoming /v1/chat/completions or /v1/messages body into the
@@ -85,8 +89,9 @@ export interface TransformRequestResult {
 //   - Request summarized thinking (streamed back as reasoning_content) and
 //     eager tool-input streaming, so Cursor shows thoughts and edits live.
 //
-// Fast mode (`speed: "fast"`) is resolved for every caller, native included:
-// it is set when requested and supported, and dropped otherwise.
+// Fast mode (`speed: "fast"`) and the beta body features (`fallbacks`,
+// `thinking.block_binding`) are resolved for every caller, native included:
+// kept with their beta header when the model accepts them, dropped otherwise.
 //
 // This function mutates + returns the body. Pure in the sense that it doesn't
 // touch I/O or globals.
@@ -103,11 +108,20 @@ export function transformRequest(body: AnthropicRequestBody): TransformRequestRe
     }
   }
 
+  const betaFeatures = applyBetaFeatures(body)
+  const done = (transformToOpenAIFormat: boolean): TransformRequestResult => ({
+    body,
+    transformToOpenAIFormat,
+    fastMode,
+    betaFeatures,
+    betas: [...fastMode.betas, ...betaFeatures.betas],
+  })
+
   const alreadyClaudeCode = Boolean(
     body.system?.[0]?.text?.includes(CLAUDE_CODE_SYSTEM_MARKER),
   )
   if (alreadyClaudeCode || !body.messages) {
-    return { body, transformToOpenAIFormat: false, fastMode }
+    return done(false)
   }
 
   const systemMessages = body.messages.filter(
@@ -148,5 +162,5 @@ export function transformRequest(body: AnthropicRequestBody): TransformRequestRe
     body.metadata = {}
   }
 
-  return { body, transformToOpenAIFormat: true, fastMode }
+  return done(true)
 }

@@ -6,6 +6,12 @@ import {
 } from '../../domain/proxy/cursor-bypass'
 import { applyThinkingAndEffort } from '../../domain/proxy/extended-thinking'
 import { FAST_MODE_BETA } from '../../domain/proxy/fast-mode'
+import {
+  BETA_FOR_FEATURE,
+  type BetaFeature,
+  rejectedBetaFeature,
+  removeFeature,
+} from '../../domain/proxy/beta-features'
 import { STATIC_FALLBACK_IDS, parseModelName } from '../../domain/proxy/model-name'
 import { extractAnthropicModels } from '../../domain/proxy/models'
 import {
@@ -190,6 +196,21 @@ function withoutFastMode(opts: AnthropicFetchOptions): AnthropicFetchOptions {
   }
 }
 
+// A beta body feature the client sent (`fallbacks`, `thinking.block_binding`)
+// is optional: if upstream rejects it, answer without it rather than fail.
+function withoutBetaFeature(
+  opts: AnthropicFetchOptions,
+  feature: BetaFeature,
+): AnthropicFetchOptions {
+  const body = { ...(opts.body as AnthropicRequestBody) }
+  removeFeature(body, feature)
+  return {
+    ...opts,
+    body,
+    betas: opts.betas?.filter((b) => b !== BETA_FOR_FEATURE[feature]),
+  }
+}
+
 async function sendMessagesWithRetry(
   deps: MessagesDeps,
   initialOpts: AnthropicFetchOptions,
@@ -213,6 +234,20 @@ async function sendMessagesWithRetry(
           })
         }
         opts = withoutFastMode(opts)
+        attempt--
+        continue
+      }
+      const rejected = rejectedBetaFeature(
+        opts.body as AnthropicRequestBody,
+        res.status,
+        res.errorText,
+      )
+      if (rejected) {
+        deps.logger.warn(`upstream rejected ${rejected}; retrying without it`, {
+          status: res.status,
+          text: res.errorText,
+        })
+        opts = withoutBetaFeature(opts, rejected)
         attempt--
         continue
       }
@@ -436,7 +471,14 @@ export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
         )
       }
 
-      const { transformToOpenAIFormat, fastMode } = transformRequest(body)
+      const { transformToOpenAIFormat, fastMode, betaFeatures, betas } =
+        transformRequest(body)
+      if (betaFeatures.stripped.length > 0) {
+        deps.logger.info('beta features not supported here; stripped', {
+          model: body.model,
+          stripped: betaFeatures.stripped,
+        })
+      }
       if (fastMode.downgraded) {
         deps.logger.warn('fast mode requested but not supported by model; using standard speed', {
           model: body.model,
@@ -447,7 +489,7 @@ export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
         body,
         accessToken: oauthToken,
         streaming: isStreaming,
-        betas: fastMode.betas,
+        betas,
         // Propagate client disconnects so cancelled requests die upstream too.
         signal: c.req.raw.signal,
       }

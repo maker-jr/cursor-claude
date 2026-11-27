@@ -12,8 +12,11 @@ export interface AnthropicRequestBody {
 }
 
 export interface AnthropicContentBlock {
-  type: 'text' | 'tool_use' | 'thinking' | 'redacted_thinking'
+  type: 'text' | 'tool_use' | 'thinking' | 'redacted_thinking' | 'fallback'
   id?: string
+  // `fallback` blocks: the model that declined and the one that took over.
+  from?: { model?: string }
+  to?: { model?: string }
   name?: string
   text?: string
   thinking?: string

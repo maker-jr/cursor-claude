@@ -512,6 +512,83 @@ describe('fast mode', () => {
   })
 })
 
+describe('Cursor beta body features', () => {
+  const failingModels = () => {
+    throw new Error('models.dev unreachable')
+  }
+  const BINDING = { prefix_mismatch_behavior: 'drop_block' }
+
+  it('forwards fallbacks and block_binding with their beta headers', async () => {
+    const anthropic = scriptedClient({ fetchModels: failingModels })
+    const app = makeApp({ anthropic })
+    const res = await app.fetch(
+      chatRequest({
+        model: 'claude-fable-5-2',
+        fallbacks: 'default',
+        thinking: { type: 'adaptive', block_binding: BINDING },
+      }),
+    )
+    expect(res.status).toBe(200)
+    const call = anthropic.sendCalls[0]
+    const sent = call.body as Record<string, unknown>
+    expect(sent.fallbacks).toBe('default')
+    expect(sent.thinking).toEqual({
+      type: 'adaptive',
+      block_binding: BINDING,
+      display: 'summarized',
+    })
+    expect(call.betas).toEqual([
+      'server-side-fallback-2026-07-01',
+      'thinking-binding-controls-2026-08-01',
+    ])
+  })
+
+  it('keeps block_binding when a -thinking model suffix sets adaptive thinking', async () => {
+    const anthropic = scriptedClient({ fetchModels: failingModels })
+    const app = makeApp({ anthropic })
+    await app.fetch(
+      chatRequest({
+        model: 'claude-opus-5-5-thinking-high',
+        thinking: { type: 'adaptive', block_binding: BINDING },
+      }),
+    )
+    const sent = anthropic.sendCalls[0].body as Record<string, unknown>
+    expect((sent.thinking as Record<string, unknown>).block_binding).toEqual(BINDING)
+  })
+
+  it('retries without a feature upstream rejects, and drops only its beta', async () => {
+    const anthropic = scriptedClient({
+      fetchModels: failingModels,
+      responses: [
+        {
+          ok: false,
+          status: 400,
+          headers: {},
+          body: null,
+          errorText:
+            '{"type":"error","error":{"type":"invalid_request_error","message":"thinking.adaptive.block_binding: Extra inputs are not permitted"}}',
+        },
+        OK_JSON,
+      ],
+    })
+    const app = makeApp({ anthropic })
+    const res = await app.fetch(
+      chatRequest({
+        model: 'claude-fable-5-2',
+        fallbacks: 'default',
+        thinking: { type: 'adaptive', block_binding: BINDING },
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(anthropic.sendCalls).toHaveLength(2)
+    const retry = anthropic.sendCalls[1]
+    const sent = retry.body as Record<string, unknown>
+    expect((sent.thinking as Record<string, unknown>).block_binding).toBeUndefined()
+    expect(sent.fallbacks).toBe('default')
+    expect(retry.betas).toEqual(['server-side-fallback-2026-07-01'])
+  })
+})
+
 describe('client cancellation', () => {
   it('treats a cancel before the upstream responds as a non-error', async () => {
     const controller = new AbortController()

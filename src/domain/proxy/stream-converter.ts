@@ -84,6 +84,8 @@ export interface ConverterState {
     toolArgDeltas: number
     toolArgChars: number
     toolArgMaxGapMs: number
+    // Server-side refusal fallbacks in this response ("from -> to").
+    fallbacks: string[]
   }
   lastToolEventAt: number
 }
@@ -120,6 +122,7 @@ export function createConverterState(
       toolArgDeltas: 0,
       toolArgChars: 0,
       toolArgMaxGapMs: 0,
+      fallbacks: [],
     },
     lastToolEventAt: 0,
   }
@@ -205,6 +208,17 @@ function parseLine(
         data.type === 'content_block_start' &&
         data.content_block?.type === 'text'
       ) {
+        return results
+      }
+
+      // A refusal fallback marker: the declined model's partial output (if
+      // any) has been streamed; the fallback model continues from here.
+      if (
+        data.type === 'content_block_start' &&
+        data.content_block?.type === 'fallback'
+      ) {
+        const { from, to } = data.content_block
+        state.stats.fallbacks.push(`${from?.model ?? '?'} -> ${to?.model ?? '?'}`)
         return results
       }
 
