@@ -30,6 +30,9 @@ interface MetricsData {
 //     dedicated reasoning UI).
 //   - 'think': inline in `content`, wrapped in <think>…</think> (clients that
 //     render or hide think tags themselves).
+//   - 'details': inline in `content` as a collapsible HTML
+//     <details><summary>Thinking</summary>…</details> block (for Markdown
+//     renderers that support it).
 //   - 'reasoning': both `reasoning_content` and OpenRouter-style `reasoning`
 //     delta fields.
 //   - 'off': dropped.
@@ -38,17 +41,20 @@ export type ReasoningFormat =
   | 'reasoning'
   | 'think'
   | 'quote'
+  | 'details'
   | 'off'
 
 export const THINK_OPEN = '<think>\n'
 export const THINK_CLOSE = '\n</think>\n\n'
 export const QUOTE_OPEN = '> **Thinking**\n> '
 export const QUOTE_CLOSE = '\n\n'
+export const DETAILS_OPEN = '<details>\n<summary>Thinking</summary>\n\n'
+export const DETAILS_CLOSE = '\n\n</details>\n\n'
 
 function inlineMarkers(format: ReasoningFormat): { open: string; close: string } {
-  return format === 'think'
-    ? { open: THINK_OPEN, close: THINK_CLOSE }
-    : { open: QUOTE_OPEN, close: QUOTE_CLOSE }
+  if (format === 'think') return { open: THINK_OPEN, close: THINK_CLOSE }
+  if (format === 'details') return { open: DETAILS_OPEN, close: DETAILS_CLOSE }
+  return { open: QUOTE_OPEN, close: QUOTE_CLOSE }
 }
 
 export interface ConverterOptions {
@@ -87,8 +93,27 @@ export interface ConverterState {
     toolArgMaxGapMs: number
     // Server-side refusal fallbacks in this response ("from -> to").
     fallbacks: string[]
+    // Replayed thinking blocks the API dropped, by reason (from
+    // input_transformations; present only with the thinking-binding beta).
+    thinkingDropped: Record<string, number>
   }
   lastToolEventAt: number
+  // Shape of the response's content blocks (for debug capture): type, tool
+  // id/name, and whether a thinking block was signed.
+  contentBlocks: CapturedBlock[]
+  // The response's full content rebuilt from the stream (for thinking
+  // replay). `contentComplete` turns false on anything we can't rebuild
+  // exactly (unknown deltas, unparsable tool input).
+  content: Array<Record<string, unknown>>
+  toolInputJson: Map<number, string>
+  contentComplete: boolean
+}
+
+export interface CapturedBlock {
+  type: string
+  id?: string
+  name?: string
+  signature?: boolean
 }
 
 export interface ProcessResult {
@@ -124,8 +149,13 @@ export function createConverterState(
       toolArgChars: 0,
       toolArgMaxGapMs: 0,
       fallbacks: [],
+      thinkingDropped: {},
     },
     lastToolEventAt: 0,
+    contentBlocks: [],
+    content: [],
+    toolInputJson: new Map(),
+    contentComplete: true,
   }
 }
 
@@ -192,6 +222,10 @@ function parseLine(
         trimmedLine.replace(/^data: /, ''),
       )
 
+      recordBlockShape(state, data)
+      accumulateContent(state, data)
+      recordInputTransformations(state, data)
+
       if (data.type === 'ping' || data.type === 'content_block_stop') {
         return results
       }
@@ -245,6 +279,72 @@ function parseLine(
   }
 
   return results
+}
+
+function recordBlockShape(state: ConverterState, data: AnthropicStreamEvent): void {
+  if (data.type === 'content_block_start' && data.content_block) {
+    const { type, id, name } = data.content_block
+    state.contentBlocks[data.index ?? state.contentBlocks.length] = {
+      type,
+      ...(id ? { id } : {}),
+      ...(name ? { name } : {}),
+    }
+  } else if (data.type === 'content_block_delta' && data.delta?.type === 'signature_delta') {
+    const block = state.contentBlocks[data.index ?? -1]
+    if (block) block.signature = true
+  }
+}
+
+const KNOWN_DELTAS = new Set([
+  'text_delta',
+  'thinking_delta',
+  'signature_delta',
+  'input_json_delta',
+])
+
+function recordInputTransformations(state: ConverterState, data: AnthropicStreamEvent): void {
+  if (data.type !== 'message_start') return
+  const list = data.message?.input_transformations
+  if (!Array.isArray(list)) return
+  for (const t of list) {
+    if (t?.type !== 'thinking_dropped') continue
+    const reason = t.reason ?? 'unknown'
+    state.stats.thinkingDropped[reason] = (state.stats.thinkingDropped[reason] ?? 0) + 1
+  }
+}
+
+function accumulateContent(state: ConverterState, data: AnthropicStreamEvent): void {
+  const index = data.index ?? 0
+  if (data.type === 'content_block_start' && data.content_block) {
+    const block = JSON.parse(JSON.stringify(data.content_block)) as Record<string, unknown>
+    if (block.type === 'tool_use') {
+      block.input = {}
+      state.toolInputJson.set(index, '')
+    }
+    state.content[index] = block
+    return
+  }
+  const block = state.content[index]
+  if (data.type === 'content_block_delta' && data.delta) {
+    const d = data.delta
+    if (!block || !KNOWN_DELTAS.has(d.type ?? '')) {
+      state.contentComplete = false
+      return
+    }
+    if (d.type === 'text_delta') block.text = String(block.text ?? '') + (d.text ?? '')
+    else if (d.type === 'thinking_delta') block.thinking = String(block.thinking ?? '') + (d.thinking ?? '')
+    else if (d.type === 'signature_delta') block.signature = d.signature ?? ''
+    else state.toolInputJson.set(index, (state.toolInputJson.get(index) ?? '') + (d.partial_json ?? ''))
+    return
+  }
+  if (data.type === 'content_block_stop' && block?.type === 'tool_use') {
+    const json = state.toolInputJson.get(index) ?? ''
+    try {
+      block.input = json === '' ? {} : JSON.parse(json)
+    } catch {
+      state.contentComplete = false
+    }
+  }
 }
 
 function isThinkingEvent(data: AnthropicStreamEvent): boolean {
@@ -457,7 +557,11 @@ function transformToOpenAI(
       state.thinkingBlockStarted = true
     }
     state.reasoningEmitted = true
-    if (state.reasoningFormat === 'think' || state.reasoningFormat === 'quote') {
+    if (
+      state.reasoningFormat === 'think' ||
+      state.reasoningFormat === 'quote' ||
+      state.reasoningFormat === 'details'
+    ) {
       let opened = false
       if (!state.thinkOpen) {
         state.thinkOpen = true
@@ -465,7 +569,7 @@ function transformToOpenAI(
         // A fresh section needs no leading separator.
         text = text.replace(/^\n\n/, '')
       }
-      if (state.reasoningFormat !== 'think') {
+      if (state.reasoningFormat === 'quote') {
         // Keep every line inside the blockquote.
         text = text.replace(/\n/g, '\n> ')
       }

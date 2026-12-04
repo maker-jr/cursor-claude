@@ -1,3 +1,4 @@
+import { stripEchoedThinkSections } from './transform-request'
 import { describe, expect, it } from 'vitest'
 import { stripOpenAiOnlyFields, transformRequest } from './transform-request'
 import { OPENAI_ONLY_BODY_KEYS, CLAUDE_CODE_SYSTEM_MARKER } from './policies'
@@ -134,5 +135,44 @@ describe('sampling param stripping', () => {
     } as unknown as Parameters<typeof transformRequest>[0]
     transformRequest(body)
     expect((body as unknown as Record<string, unknown>).temperature).toBe(0.7)
+  })
+})
+
+describe('stripEchoedThinkSections keeps cache breakpoints', () => {
+  it('moves cache_control off a text block that was only the Thinking quote', () => {
+    const messages: Array<Record<string, unknown>> = [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '> **Thinking**\n> plan\n\n', cache_control: { type: 'ephemeral' } },
+          { type: 'tool_use', id: 't1', name: 'Read', input: {} },
+        ],
+      },
+    ]
+    stripEchoedThinkSections(messages)
+    expect(messages[0].content).toEqual([
+      { type: 'tool_use', id: 't1', name: 'Read', input: {}, cache_control: { type: 'ephemeral' } },
+    ])
+  })
+})
+
+describe("stripEchoedThinkSections 'details' mode", () => {
+  it('removes an echoed <details> Thinking block', () => {
+    const messages: Array<Record<string, unknown>> = [
+      {
+        role: 'assistant',
+        content:
+          '<details>\n<summary>Thinking</summary>\n\nplan\n\nmore\n\n</details>\n\nAnswer.',
+      },
+    ]
+    stripEchoedThinkSections(messages)
+    expect(messages[0].content).toBe('Answer.')
+  })
+
+  it('leaves unrelated <details> blocks alone', () => {
+    const text = '<details>\n<summary>Logs</summary>\n\nx\n</details>'
+    const messages: Array<Record<string, unknown>> = [{ role: 'assistant', content: text }]
+    stripEchoedThinkSections(messages)
+    expect(messages[0].content).toBe(text)
   })
 })

@@ -7,7 +7,12 @@ import {
 } from './policies'
 import { applyThinkingDisplay } from './extended-thinking'
 import { applyFastMode, type FastModeResult } from './fast-mode'
-import { applyBetaFeatures, type BetaFeaturesResult } from './beta-features'
+import {
+  THINKING_BINDING_BETA,
+  applyBetaFeatures,
+  type BetaFeaturesResult,
+} from './beta-features'
+import type { ThinkingReplayStore } from './thinking-replay'
 import type { AnthropicRequestBody } from './types'
 
 export function stripOpenAiOnlyFields(body: Record<string, unknown>): void {
@@ -39,8 +44,15 @@ const THINK_SECTION = /<think>[\s\S]*?<\/think>\s*/g
 // 'quote' mode: "> **Thinking**" followed by consecutive "> " lines.
 const QUOTE_THINKING_SECTION = /^> \*\*Thinking\*\*\n(?:>.*(?:\n|$))*\n*/gm
 
+// 'details' mode: a collapsible <details><summary>Thinking</summary> block.
+const DETAILS_THINKING_SECTION =
+  /<details>\s*<summary>Thinking<\/summary>[\s\S]*?<\/details>\s*/g
+
 function stripThinking(text: string): string {
-  return text.replace(THINK_SECTION, '').replace(QUOTE_THINKING_SECTION, '')
+  return text
+    .replace(THINK_SECTION, '')
+    .replace(QUOTE_THINKING_SECTION, '')
+    .replace(DETAILS_THINKING_SECTION, '')
 }
 
 // In 'think' reasoning mode the client stores our <think>…</think> output as
@@ -60,9 +72,23 @@ export function stripEchoedThinkSections(
         }
       }
       // An emptied text block is a 400 ("text content blocks must be non-empty").
-      msg.content = (msg.content as Array<Record<string, unknown>>).filter(
-        (b) => !(b?.type === 'text' && b.text === ''),
-      )
+      const blocks = msg.content as Array<Record<string, unknown>>
+      const kept = blocks.filter((b) => !(b?.type === 'text' && b.text === ''))
+      // Keep the client's prompt-cache breakpoint if it sat on a dropped block.
+      const lostBreakpoint = blocks.find(
+        (b) => !kept.includes(b) && b?.cache_control !== undefined,
+      )?.cache_control
+      const last = kept[kept.length - 1]
+      if (
+        lostBreakpoint !== undefined &&
+        last &&
+        !kept.some((b) => b?.cache_control !== undefined) &&
+        last.type !== 'thinking' &&
+        last.type !== 'redacted_thinking'
+      ) {
+        last.cache_control = lostBreakpoint
+      }
+      msg.content = kept
     }
   }
 }
@@ -74,6 +100,26 @@ export interface TransformRequestResult {
   betaFeatures: BetaFeaturesResult
   /** Every extra anthropic-beta value this request needs. */
   betas: string[]
+  /** Assistant turns whose original content (with thinking) was restored. */
+  restoredTurns: number
+}
+
+export interface TransformRequestOptions {
+  /** Restores earlier turns' signed thinking for OpenAI-style callers. */
+  replay?: ThinkingReplayStore | null
+}
+
+// Restored thinking must never fail a request: a block whose conversation no
+// longer matches (e.g. the client edited history) is dropped by the API
+// instead of rejected. Only valid with adaptive thinking; a client's own
+// block_binding choice is kept.
+function ensureDropBlock(body: AnthropicRequestBody): boolean {
+  const t = body.thinking as Record<string, unknown> | undefined
+  if (t == null || typeof t !== 'object' || t.type !== 'adaptive') return false
+  if (t.block_binding === undefined) {
+    body.thinking = { ...t, block_binding: { prefix_mismatch_behavior: 'drop_block' } }
+  }
+  return true
 }
 
 // Normalize an incoming /v1/chat/completions or /v1/messages body into the
@@ -88,6 +134,8 @@ export interface TransformRequestResult {
 //
 //   - Request summarized thinking (streamed back as reasoning_content) and
 //     eager tool-input streaming, so Cursor shows thoughts and edits live.
+//   - Restore earlier turns' signed thinking (options.replay), with
+//     block_binding drop_block so a stale block is dropped, never a 400.
 //
 // Fast mode (`speed: "fast"`) and the beta body features (`fallbacks`,
 // `thinking.block_binding`) are resolved for every caller, native included:
@@ -95,7 +143,10 @@ export interface TransformRequestResult {
 //
 // This function mutates + returns the body. Pure in the sense that it doesn't
 // touch I/O or globals.
-export function transformRequest(body: AnthropicRequestBody): TransformRequestResult {
+export function transformRequest(
+  body: AnthropicRequestBody,
+  options: TransformRequestOptions = {},
+): TransformRequestResult {
   // Must read `service_tier` (Cursor's fast toggle) before it is stripped.
   const fastMode = applyFastMode(body)
   stripOpenAiOnlyFields(body as unknown as Record<string, unknown>)
@@ -109,12 +160,15 @@ export function transformRequest(body: AnthropicRequestBody): TransformRequestRe
   }
 
   const betaFeatures = applyBetaFeatures(body)
+  let restoredTurns = 0
+  const extraBetas: string[] = []
   const done = (transformToOpenAIFormat: boolean): TransformRequestResult => ({
     body,
     transformToOpenAIFormat,
     fastMode,
     betaFeatures,
-    betas: [...fastMode.betas, ...betaFeatures.betas],
+    betas: [...new Set([...fastMode.betas, ...betaFeatures.betas, ...extraBetas])],
+    restoredTurns,
   })
 
   const alreadyClaudeCode = Boolean(
@@ -134,6 +188,7 @@ export function transformRequest(body: AnthropicRequestBody): TransformRequestRe
     for (const key of ECHOED_REASONING_KEYS) delete msg[key]
   }
   stripEchoedThinkSections(body.messages)
+  if (options.replay) restoredTurns = options.replay.restore(body.messages)
 
   if (!body.system) {
     body.system = []
@@ -157,6 +212,9 @@ export function transformRequest(body: AnthropicRequestBody): TransformRequestRe
 
   applyThinkingDisplay(body)
   applyEagerInputStreaming(body)
+  if (restoredTurns > 0 && ensureDropBlock(body)) {
+    extraBetas.push(THINKING_BINDING_BETA)
+  }
 
   if (!body.metadata) {
     body.metadata = {}

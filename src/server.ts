@@ -1,5 +1,6 @@
 import 'dotenv/config'
 import { serve } from '@hono/node-server'
+import { captureFromEnv } from './adapters/capture/jsonl-capture'
 import { createHttpAnthropicClient } from './adapters/anthropic/http-client'
 import { createHttpOAuthClient } from './adapters/oauth/http-client'
 import { consoleLogger } from './adapters/process/console-logger'
@@ -22,6 +23,7 @@ const app = createApp({
   clock: systemClock,
   logger: consoleLogger,
   getExpectedApiKey: () => process.env.API_KEY,
+  capture: captureFromEnv(),
 })
 
 export default app

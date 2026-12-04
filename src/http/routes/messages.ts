@@ -7,6 +7,12 @@ import {
 import { applyThinkingAndEffort } from '../../domain/proxy/extended-thinking'
 import { FAST_MODE_BETA } from '../../domain/proxy/fast-mode'
 import {
+  ThinkingReplayStore,
+  hasThinkingInMessages,
+  stripThinkingFromMessages,
+  thinkingReplayEnabled,
+} from '../../domain/proxy/thinking-replay'
+import {
   BETA_FOR_FEATURE,
   type BetaFeature,
   rejectedBetaFeature,
@@ -39,6 +45,7 @@ import type {
   OAuthCredentials,
 } from '../../ports/credential-store'
 import type { Logger } from '../../ports/logger'
+import type { RequestCapture } from '../../ports/request-capture'
 import type { OAuthClient } from '../../ports/oauth-client'
 import { checkApiKey } from '../middleware/require-api-key'
 
@@ -211,12 +218,27 @@ function withoutBetaFeature(
   }
 }
 
+// Last resort for replayed thinking: if the API still rejects the request
+// over a thinking block, send it as the client did, without thinking.
+function isThinkingRejection(res: AnthropicFetchResponse): boolean {
+  return res.status === 400 && /thinking|signature/i.test(res.errorText ?? '')
+}
+
+function withoutReplayedThinking(opts: AnthropicFetchOptions): AnthropicFetchOptions {
+  const body = { ...(opts.body as AnthropicRequestBody) }
+  body.messages = JSON.parse(JSON.stringify(body.messages ?? []))
+  stripThinkingFromMessages(body.messages as Array<Record<string, unknown>>)
+  return { ...opts, body }
+}
+
 async function sendMessagesWithRetry(
   deps: MessagesDeps,
   initialOpts: AnthropicFetchOptions,
   fastState: FastModeState,
+  replayedThinking = false,
 ): Promise<AnthropicFetchResponse> {
   let opts = initialOpts
+  let thinkingRetried = false
   for (let attempt = 0; ; attempt++) {
     try {
       const res = await deps.anthropic.sendMessages(opts)
@@ -248,6 +270,21 @@ async function sendMessagesWithRetry(
           text: res.errorText,
         })
         opts = withoutBetaFeature(opts, rejected)
+        attempt--
+        continue
+      }
+      if (
+        replayedThinking &&
+        !thinkingRetried &&
+        isThinkingRejection(res) &&
+        hasThinkingInMessages((opts.body as AnthropicRequestBody).messages)
+      ) {
+        deps.logger.warn('upstream rejected replayed thinking; retrying without it', {
+          status: res.status,
+          text: res.errorText,
+        })
+        thinkingRetried = true
+        opts = withoutReplayedThinking(opts)
         attempt--
         continue
       }
@@ -328,6 +365,7 @@ export interface MessagesDeps {
   // How to compute the expected API key for each request. A function (not a
   // static value) so `start` can swap the key at runtime.
   getExpectedApiKey: () => string | undefined
+  capture?: RequestCapture | null
 }
 
 // The credential key used in the store for the Anthropic OAuth record.
@@ -417,11 +455,12 @@ const REASONING_FORMATS: readonly ReasoningFormat[] = [
   'reasoning',
   'think',
   'quote',
+  'details',
   'off',
 ]
 
 // CURSOR_CLAUDE_REASONING selects how thinking is shown to OpenAI-style
-// clients (quote | reasoning_content | reasoning | think | off; default
+// clients (quote | details | reasoning_content | reasoning | think | off; default
 // quote); see ReasoningFormat.
 export function reasoningFormatFromEnv(
   value = process.env.CURSOR_CLAUDE_REASONING,
@@ -433,10 +472,23 @@ export function reasoningFormatFromEnv(
 export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
   const tokenCache: TokenCache = { creds: null, refreshing: null }
   const fastState: FastModeState = { disabledUntil: 0 }
+  let captureSeq = 0
+  const replay = thinkingReplayEnabled() ? new ThinkingReplayStore() : null
 
   const handler = async (c: Context) => {
     const body = (await c.req.json()) as AnthropicRequestBody
     const isStreaming = body.stream === true
+    const captureId = ++captureSeq
+    // Recorded before any transform mutates `body`; the auth header is left out.
+    deps.capture?.record({
+      kind: 'request',
+      id: captureId,
+      path: c.req.path,
+      headers: Object.fromEntries(
+        [...c.req.raw.headers].filter(([k]) => k.toLowerCase() !== 'authorization'),
+      ),
+      body,
+    })
 
     deps.logger.info('proxy request', {
       method: c.req.method,
@@ -471,8 +523,8 @@ export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
         )
       }
 
-      const { transformToOpenAIFormat, fastMode, betaFeatures, betas } =
-        transformRequest(body)
+      const { transformToOpenAIFormat, fastMode, betaFeatures, betas, restoredTurns } =
+        transformRequest(body, { replay })
       if (betaFeatures.stripped.length > 0) {
         deps.logger.info('beta features not supported here; stripped', {
           model: body.model,
@@ -497,7 +549,12 @@ export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
         upstreamOpts = withoutFastMode(upstreamOpts)
       }
 
-      const upstream = await sendMessagesWithRetry(deps, upstreamOpts, fastState)
+      const upstream = await sendMessagesWithRetry(
+        deps,
+        upstreamOpts,
+        fastState,
+        restoredTurns > 0,
+      )
 
       if (!upstream.ok) {
         deps.logger.error('upstream error', {
@@ -644,9 +701,26 @@ export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
             }
           } finally {
             clearInterval(heartbeat)
+            deps.capture?.record({
+              kind: 'response',
+              id: captureId,
+              model: converterState.metricsData.model,
+              messageId: converterState.metricsData.messageId,
+              stopReason: converterState.metricsData.stop_reason,
+              blocks: converterState.contentBlocks,
+            })
+            const stop = converterState.metricsData.stop_reason
+            const stored =
+              replay != null &&
+              transformToOpenAIFormat &&
+              converterState.contentComplete &&
+              (stop === 'tool_use' || stop === 'end_turn') &&
+              replay.remember(converterState.content.filter(Boolean))
             if (transformToOpenAIFormat) {
               deps.logger.info('response summary', {
                 model: body.model,
+                restoredTurns,
+                thinkingSaved: stored,
                 thinking: (body.thinking as { display?: string } | undefined)?.display ?? 'default',
                 reasoningFormat: converterState.reasoningFormat,
                 stopReason: converterState.metricsData.stop_reason,
@@ -663,8 +737,30 @@ export function registerMessagesRoutes(app: Hono, deps: MessagesDeps): void {
       // Non-streaming branch.
       const responseData = upstream.json as AnthropicResponse
       copyUpstreamHeaders(c, upstream.headers)
+      deps.capture?.record({
+        kind: 'response',
+        id: captureId,
+        model: responseData.model,
+        messageId: responseData.id,
+        stopReason: responseData.stop_reason,
+        blocks: (responseData.content ?? []).map((b) => ({
+          type: b.type,
+          ...(b.id ? { id: b.id } : {}),
+          ...(b.name ? { name: b.name } : {}),
+          ...(typeof (b as { signature?: unknown }).signature === 'string'
+            ? { signature: true }
+            : {}),
+        })),
+      })
 
       if (transformToOpenAIFormat) {
+        if (
+          replay &&
+          (responseData.stop_reason === 'tool_use' ||
+            responseData.stop_reason === 'end_turn')
+        ) {
+          replay.remember(responseData.content)
+        }
         return c.json(
           convertNonStreamingResponse(responseData, reasoningFormatFromEnv()),
         )

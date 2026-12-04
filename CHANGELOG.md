@@ -4,6 +4,22 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-04
+
+### Added
+
+- **Opt-in request capture for debugging (`CURSOR_CLAUDE_CAPTURE=1`).** Writes each raw client request (minus the `Authorization` header) and the shape of each response (block types, tool-call ids, signed thinking) to a JSONL file under `~/.config/cursor-claude/captures/`. Used to check how Cursor sends conversation history back, before adding thinking replay. Off by default; captures contain full prompts and code.
+
+- **Thinking replay (`CURSOR_CLAUDE_THINKING_REPLAY`, on by default).** Claude 5 models expect their earlier signed thinking back on every request; Cursor never receives it, so through the proxy the model re-planned from scratch on each agent step (long thinking per tool call, unlike Cursor's built-in Claude). The proxy now keeps each response's original content in a 64 MB in-memory cache and restores it when Cursor echoes the turn back (matched by tool-call ids, or by text for turns without tool calls). Restored turns set `thinking.block_binding.prefix_mismatch_behavior: "drop_block"` (beta `thinking-binding-controls-2026-08-01`) so a block that no longer fits is dropped instead of failing the request, and a request the API still rejects over thinking is retried without it. Restored content is byte-identical every turn, so it stays prompt-cached. The `response summary` log line gains `restoredTurns`, `thinkingSaved` and `thinkingDropped`.
+
+- **`CURSOR_CLAUDE_REASONING=details`**: shows thinking as a collapsible `<details><summary>Thinking</summary>…</details>` block instead of a quote. Experimental: it depends on the client rendering HTML `<details>` in chat. Echoed blocks are stripped from history like the other inline formats.
+
+### Fixed
+
+- Cursor's prompt-cache breakpoint was lost when an echoed text block contained only the proxy's **Thinking** quote: the emptied block was removed together with its `cache_control`. The breakpoint now moves to the message's last remaining block.
+
+[1.8.0]: https://github.com/maker-jr/cursor-claude/releases/tag/v1.8.0
+
 ## [1.7.1] - 2026-12-04
 
 ### Fixed

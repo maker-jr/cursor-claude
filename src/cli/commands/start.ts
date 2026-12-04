@@ -101,7 +101,22 @@ async function runInForeground(
   const { tuneHttpServer, enableHappyEyeballs, installDisconnectGuards } =
     await import('../../http/tune-server')
 
+  const { captureFromEnv } = await import('../../adapters/capture/jsonl-capture')
+
   enableHappyEyeballs()
+
+  const capture = captureFromEnv(undefined, (err) =>
+    deps.logger.error('request capture write failed', {
+      message: err instanceof Error ? err.message : String(err),
+    }),
+  )
+  if (capture) {
+    console.log(
+      pc.yellow('!') +
+        ' Request capture is ON (CURSOR_CLAUDE_CAPTURE). Full prompts, code and tool output are written to:',
+    )
+    console.log('  ' + capture.location)
+  }
 
   const app = createApp({
     anthropic: deps.anthropic,
@@ -110,6 +125,7 @@ async function runInForeground(
     clock: deps.clock,
     logger: deps.logger,
     getExpectedApiKey: () => process.env.API_KEY,
+    capture,
   })
 
   const server = serve({ fetch: app.fetch, port }, async () => {

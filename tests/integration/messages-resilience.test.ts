@@ -6,6 +6,7 @@ import type {
   AnthropicFetchOptions,
   AnthropicFetchResponse,
 } from '../../src/ports/anthropic-client'
+import type { RequestCapture } from '../../src/ports/request-capture'
 import {
   fakeOAuthClient,
   fixedClock,
@@ -74,6 +75,7 @@ function scriptedClient(opts: {
 
 function makeApp(overrides: {
   anthropic: AnthropicClient
+  capture?: RequestCapture
   credentialStore?: ReturnType<typeof inMemoryCredentialStore>
   oauth?: ReturnType<typeof fakeOAuthClient>
 }) {
@@ -86,6 +88,7 @@ function makeApp(overrides: {
     clock: fixedClock(NOW),
     logger: silentLogger(),
     getExpectedApiKey: () => 'test-key',
+    capture: overrides.capture,
   })
 }
 
@@ -586,6 +589,128 @@ describe('Cursor beta body features', () => {
     expect((sent.thinking as Record<string, unknown>).block_binding).toBeUndefined()
     expect(sent.fallbacks).toBe('default')
     expect(retry.betas).toEqual(['server-side-fallback-2026-07-01'])
+  })
+})
+
+describe('request capture', () => {
+  it('records the raw request (minus auth) and the response block shapes', async () => {
+    const entries: Array<Record<string, unknown>> = []
+    const capture: RequestCapture = {
+      location: 'memory',
+      record: (e) => entries.push(JSON.parse(JSON.stringify(e))),
+    }
+    const anthropic = scriptedClient({
+      responses: [
+        {
+          ...OK_JSON,
+          json: {
+            ...(OK_JSON.json as Record<string, unknown>),
+            content: [
+              { type: 'thinking', thinking: '', signature: 'sig' },
+              { type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} },
+            ],
+            stop_reason: 'tool_use',
+          },
+        },
+      ],
+    })
+    const app = makeApp({ anthropic, capture })
+    await app.fetch(chatRequest({ temperature: 0.5 }))
+
+    expect(entries.map((e) => e.kind)).toEqual(['request', 'response'])
+    const [req, res] = entries
+    expect(req.id).toBe(res.id)
+    // Captured before the proxy strips/rewrites anything.
+    expect((req.body as Record<string, unknown>).temperature).toBe(0.5)
+    expect((req.body as Record<string, unknown>).system).toBeUndefined()
+    expect(req.headers).not.toHaveProperty('authorization')
+    expect(res.blocks).toEqual([
+      { type: 'thinking', signature: true },
+      { type: 'tool_use', id: 'toolu_1', name: 'Read' },
+    ])
+  })
+})
+
+describe('thinking replay', () => {
+  const failingModels = () => {
+    throw new Error('models.dev unreachable')
+  }
+  const signedToolTurn: AnthropicFetchResponse = {
+    ...OK_JSON,
+    json: {
+      ...(OK_JSON.json as Record<string, unknown>),
+      model: 'claude-opus-5-5',
+      content: [
+        { type: 'thinking', thinking: 'plan', signature: 'SIG' },
+        { type: 'tool_use', id: 'toolu_A', name: 'Read', input: { path: '/a' } },
+      ],
+      stop_reason: 'tool_use',
+    },
+  }
+  const followUp = {
+    model: 'claude-opus-5-5',
+    thinking: { type: 'adaptive' },
+    messages: [
+      { role: 'user', content: 'go' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: '> **Thinking**\n> plan\n\n', cache_control: { type: 'ephemeral' } },
+          { type: 'tool_use', id: 'toolu_A', name: 'Read', input: { path: '/a' } },
+        ],
+      },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_A', content: 'file' }] },
+    ],
+  }
+
+  it('restores the signed thinking of an earlier turn, with drop_block and its beta', async () => {
+    const anthropic = scriptedClient({ fetchModels: failingModels, responses: [signedToolTurn, OK_JSON] })
+    const app = makeApp({ anthropic })
+    await app.fetch(chatRequest({ model: 'claude-opus-5-5', thinking: { type: 'adaptive' } }))
+    await app.fetch(chatRequest(followUp))
+
+    const call = anthropic.sendCalls[1]
+    const sent = call.body as Record<string, unknown>
+    const assistant = (sent.messages as Array<Record<string, unknown>>)[1]
+    expect(assistant.content).toEqual([
+      { type: 'thinking', thinking: 'plan', signature: 'SIG' },
+      {
+        type: 'tool_use',
+        id: 'toolu_A',
+        name: 'Read',
+        input: { path: '/a' },
+        cache_control: { type: 'ephemeral' },
+      },
+    ])
+    expect((sent.thinking as Record<string, unknown>).block_binding).toEqual({
+      prefix_mismatch_behavior: 'drop_block',
+    })
+    expect(call.betas).toContain('thinking-binding-controls-2026-08-01')
+  })
+
+  it('retries without the restored thinking if the API rejects it', async () => {
+    const rejected: AnthropicFetchResponse = {
+      ok: false,
+      status: 400,
+      headers: {},
+      body: null,
+      errorText:
+        '{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block"}}',
+    }
+    const anthropic = scriptedClient({
+      fetchModels: failingModels,
+      responses: [signedToolTurn, rejected, OK_JSON],
+    })
+    const app = makeApp({ anthropic })
+    await app.fetch(chatRequest({ model: 'claude-opus-5-5', thinking: { type: 'adaptive' } }))
+    const res = await app.fetch(chatRequest(followUp))
+    expect(res.status).toBe(200)
+    expect(anthropic.sendCalls).toHaveLength(3)
+    const retried = anthropic.sendCalls[2].body as Record<string, unknown>
+    const assistant = (retried.messages as Array<Record<string, unknown>>)[1]
+    expect((assistant.content as Array<Record<string, unknown>>).map((b) => b.type)).toEqual([
+      'tool_use',
+    ])
   })
 })
 

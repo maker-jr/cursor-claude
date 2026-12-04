@@ -46,10 +46,13 @@ export interface AnthropicStreamEvent {
     model: string
     usage?: AnthropicUsage
     stop_reason?: string
+    input_transformations?: Array<{ type?: string; reason?: string; path?: string }>
   }
   content_block?: AnthropicContentBlock
   delta?: {
+    type?: string
     text?: string
+    signature?: string
     thinking?: string
     partial_json?: string
     stop_reason?: string

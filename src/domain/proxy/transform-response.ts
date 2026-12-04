@@ -58,6 +58,13 @@ export function convertNonStreamingResponse(
   if (reasoning.length > 0 && reasoningFormat === 'think') {
     textContent = '<think>\n' + reasoning.join('\n\n') + '\n</think>\n\n' + textContent
   }
+  if (reasoning.length > 0 && reasoningFormat === 'details') {
+    textContent =
+      '<details>\n<summary>Thinking</summary>\n\n' +
+      reasoning.join('\n\n') +
+      '\n\n</details>\n\n' +
+      textContent
+  }
   if (reasoning.length > 0 && reasoningFormat === 'quote') {
     const quoted = reasoning.join('\n\n').replace(/\n/g, '\n> ')
     textContent = '> **Thinking**\n> ' + quoted + '\n\n' + textContent

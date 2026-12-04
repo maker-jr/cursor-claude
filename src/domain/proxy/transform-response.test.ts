@@ -90,3 +90,23 @@ describe('convertNonStreamingResponse', () => {
     expect(out.choices[0].message.tool_calls).toHaveLength(1)
   })
 })
+
+describe("convertNonStreamingResponse 'details' mode", () => {
+  it('prepends a collapsible Thinking block', () => {
+    const out = convertNonStreamingResponse(
+      {
+        id: 'msg_d',
+        model: 'claude-opus-5-5',
+        content: [
+          { type: 'thinking', thinking: 'plan' },
+          { type: 'text', text: 'Answer.' },
+        ],
+        stop_reason: 'end_turn',
+      },
+      'details',
+    )
+    expect(out.choices[0].message.content).toBe(
+      '<details>\n<summary>Thinking</summary>\n\nplan\n\n</details>\n\nAnswer.',
+    )
+  })
+})

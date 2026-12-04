@@ -158,4 +158,86 @@ describe('stream converter', () => {
     expect(state.stats.fallbacks).toEqual(['claude-fable-5-2 -> claude-opus-4-8'])
     expect(results.at(-1)?.type).toBe('done')
   })
+  it('records content block shapes, including signed thinking', () => {
+    const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`
+    const state = createConverterState()
+    processChunk(
+      state,
+      [
+        ev({ type: 'message_start', message: { id: 'msg_1', model: 'claude-opus-5-5' } }),
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'abc' } }),
+        ev({ type: 'content_block_stop', index: 0 }),
+        ev({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use', id: 'toolu_9', name: 'Grep' } }),
+        ev({ type: 'content_block_stop', index: 1 }),
+      ].join(''),
+    )
+    expect(state.contentBlocks).toEqual([
+      { type: 'thinking', signature: true },
+      { type: 'tool_use', id: 'toolu_9', name: 'Grep' },
+    ])
+  })
+  it('rebuilds the full response content for thinking replay', () => {
+    const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`
+    const state = createConverterState()
+    processChunk(
+      state,
+      [
+        ev({ type: 'message_start', message: { id: 'msg_1', model: 'claude-opus-5-5' } }),
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '', signature: '' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Look ' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'first.' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'SIG' } }),
+        ev({ type: 'content_block_stop', index: 0 }),
+        ev({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+        ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Reading.' } }),
+        ev({ type: 'content_block_stop', index: 1 }),
+        ev({ type: 'content_block_start', index: 2, content_block: { type: 'tool_use', id: 'toolu_1', name: 'Read', input: {} } }),
+        ev({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"path":' } }),
+        ev({ type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '"/a"}' } }),
+        ev({ type: 'content_block_stop', index: 2 }),
+      ].join(''),
+    )
+    expect(state.contentComplete).toBe(true)
+    expect(state.content).toEqual([
+      { type: 'thinking', thinking: 'Look first.', signature: 'SIG' },
+      { type: 'text', text: 'Reading.' },
+      { type: 'tool_use', id: 'toolu_1', name: 'Read', input: { path: '/a' } },
+    ])
+  })
+
+  it('marks the content incomplete on a delta it cannot rebuild', () => {
+    const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`
+    const state = createConverterState()
+    processChunk(
+      state,
+      [
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'citations_delta', citation: {} } }),
+      ].join(''),
+    )
+    expect(state.contentComplete).toBe(false)
+  })
+  it("wraps thinking in a collapsible <details> block in 'details' mode", () => {
+    const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`
+    const state = createConverterState({ reasoningFormat: 'details' })
+    const results = processChunk(
+      state,
+      [
+        ev({ type: 'message_start', message: { id: 'msg_1', model: 'claude-opus-5-5' } }),
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Line one.\nLine two.' } }),
+        ev({ type: 'content_block_stop', index: 0 }),
+        ev({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } }),
+        ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Answer.' } }),
+      ].join(''),
+    )
+    const text = results
+      .filter((r) => r.type === 'chunk')
+      .map((r) => r.data!.choices[0]?.delta.content ?? '')
+      .join('')
+    expect(text).toBe(
+      '<details>\n<summary>Thinking</summary>\n\nLine one.\nLine two.\n\n</details>\n\nAnswer.',
+    )
+  })
 })
