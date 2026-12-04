@@ -169,6 +169,18 @@ describe("stripEchoedThinkSections 'details' mode", () => {
     expect(messages[0].content).toBe('Answer.')
   })
 
+  it('also removes the pre-1.8.1 "Thinking" summary and the current "Thought" one', () => {
+    const messages: Array<Record<string, unknown>> = [
+      {
+        role: 'assistant',
+        content:
+          '<details>\n<summary>Thought</summary>\n\n> a\n\n</details>\n\nOne. <details>\n<summary>Thinking</summary>\n\n> b\n\n</details>\n\nTwo.',
+      },
+    ]
+    stripEchoedThinkSections(messages)
+    expect(messages[0].content).toBe('One. Two.')
+  })
+
   it('leaves unrelated <details> blocks alone', () => {
     const text = '<details>\n<summary>Logs</summary>\n\nx\n</details>'
     const messages: Array<Record<string, unknown>> = [{ role: 'assistant', content: text }]

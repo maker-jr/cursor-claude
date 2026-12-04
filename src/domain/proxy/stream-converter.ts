@@ -31,7 +31,7 @@ interface MetricsData {
 //   - 'think': inline in `content`, wrapped in <think>…</think> (clients that
 //     render or hide think tags themselves).
 //   - 'details': inline in `content` as a collapsible HTML
-//     <details><summary>Thinking</summary>…</details> block holding a
+//     <details><summary>Thought</summary>…</details> block holding a
 //     Markdown blockquote (renders in Cursor).
 //   - 'reasoning': both `reasoning_content` and OpenRouter-style `reasoning`
 //     delta fields.
@@ -50,7 +50,7 @@ export const QUOTE_OPEN = '> **Thinking**\n> '
 export const QUOTE_CLOSE = '\n\n'
 // The thinking inside is a blockquote, so it reads differently from the
 // reply when expanded.
-export const DETAILS_OPEN = '<details>\n<summary>Thinking</summary>\n\n> '
+export const DETAILS_OPEN = '<details>\n<summary>Thought</summary>\n\n> '
 export const DETAILS_CLOSE = '\n\n</details>\n\n'
 
 function inlineMarkers(format: ReasoningFormat): { open: string; close: string } {

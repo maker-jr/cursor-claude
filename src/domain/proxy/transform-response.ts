@@ -60,7 +60,7 @@ export function convertNonStreamingResponse(
   }
   if (reasoning.length > 0 && reasoningFormat === 'details') {
     textContent =
-      '<details>\n<summary>Thinking</summary>\n\n> ' +
+      '<details>\n<summary>Thought</summary>\n\n> ' +
       reasoning.join('\n\n').replace(/\n/g, '\n> ') +
       '\n\n</details>\n\n' +
       textContent

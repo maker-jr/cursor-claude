@@ -237,7 +237,7 @@ describe('stream converter', () => {
       .map((r) => r.data!.choices[0]?.delta.content ?? '')
       .join('')
     expect(text).toBe(
-      '<details>\n<summary>Thinking</summary>\n\n> Line one.\n> Line two.\n\n</details>\n\nAnswer.',
+      '<details>\n<summary>Thought</summary>\n\n> Line one.\n> Line two.\n\n</details>\n\nAnswer.',
     )
   })
   it("keeps consecutive thinking blocks inside one quote in 'details' mode", () => {
@@ -262,7 +262,7 @@ describe('stream converter', () => {
       .map((r) => r.data!.choices[0]?.delta.content ?? '')
       .join('')
     expect(text).toBe(
-      '<details>\n<summary>Thinking</summary>\n\n> First.\n> \n> Second.\n\n</details>\n\nAnswer.',
+      '<details>\n<summary>Thought</summary>\n\n> First.\n> \n> Second.\n\n</details>\n\nAnswer.',
     )
   })
 })

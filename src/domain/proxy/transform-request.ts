@@ -44,9 +44,10 @@ const THINK_SECTION = /<think>[\s\S]*?<\/think>\s*/g
 // 'quote' mode: "> **Thinking**" followed by consecutive "> " lines.
 const QUOTE_THINKING_SECTION = /^> \*\*Thinking\*\*\n(?:>.*(?:\n|$))*\n*/gm
 
-// 'details' mode: a collapsible <details><summary>Thinking</summary> block.
+// 'details' mode: a collapsible <details><summary>Thought</summary> block
+// ("Thinking" in builds before 1.8.1).
 const DETAILS_THINKING_SECTION =
-  /<details>\s*<summary>Thinking<\/summary>[\s\S]*?<\/details>\s*/g
+  /<details>\s*<summary>(?:Thought|Thinking)<\/summary>[\s\S]*?<\/details>\s*/g
 
 function stripThinking(text: string): string {
   return text
