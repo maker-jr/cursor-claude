@@ -1,3 +1,4 @@
+import { toOpenAIFinishReason } from './policies'
 import type { ReasoningFormat } from './stream-converter'
 import type { AnthropicResponse, OpenAIResponse } from './types'
 
@@ -23,12 +24,7 @@ export function convertNonStreamingResponse(
           content: null,
           tool_calls: [],
         },
-        finish_reason:
-          anthropicResponse.stop_reason === 'end_turn'
-            ? 'stop'
-            : anthropicResponse.stop_reason === 'tool_use'
-            ? 'tool_calls'
-            : anthropicResponse.stop_reason || null,
+        finish_reason: toOpenAIFinishReason(anthropicResponse.stop_reason),
       },
     ],
     usage: {

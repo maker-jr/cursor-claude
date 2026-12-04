@@ -84,7 +84,7 @@ export interface TransformRequestResult {
 //   - Drop OpenAI-only fields that Anthropic rejects.
 //   - Move any role=system messages into body.system.
 //   - Prepend the claude-code marker to body.system (required for OAuth scope).
-//   - Pin max_tokens to the per-model default if not already capped.
+//   - Pin max_tokens to the per-model default (full output limit when streaming).
 //
 //   - Request summarized thinking (streamed back as reasoning_content) and
 //     eager tool-input streaming, so Cursor shows thoughts and edits live.
@@ -150,7 +150,7 @@ export function transformRequest(body: AnthropicRequestBody): TransformRequestRe
     })
   }
 
-  const cap = defaultMaxTokensForModel(body.model)
+  const cap = defaultMaxTokensForModel(body.model, body.stream === true)
   if (cap != null) {
     body.max_tokens = cap
   }

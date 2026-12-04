@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1] - 2026-12-04
+
+### Fixed
+
+- **Cursor agent turns stopped partway through on hard tasks.** The proxy capped every Opus request at `max_tokens: 32000`, and thinking counts against that cap. On demanding turns Opus 5.5 can think past 32K tokens, so the response ended with `stop_reason: "max_tokens"`, no text and no tool call, and the Cursor agent stopped. Streamed requests now get the model's full 128K output limit on the models that support it (Claude 5 family, Opus 4.6-4.8, Sonnet 4.6). Non-streamed requests keep the smaller caps, and Fable, Mythos and Haiku 5.5 now get a default too instead of failing with `max_tokens: Field required`.
+- **Stop reasons are mapped to OpenAI finish reasons.** `max_tokens` was passed to Cursor unchanged instead of OpenAI's `length`, so a cut-off reply looked like a finished one. Now `max_tokens` / `model_context_window_exceeded` → `length`, `refusal` → `content_filter`, everything else → `stop` (`tool_use` stays `tool_calls`).
+
+[1.7.1]: https://github.com/maker-jr/cursor-claude/releases/tag/v1.7.1
+
 ## [1.7.0] - 2026-11-27
 
 ### Added

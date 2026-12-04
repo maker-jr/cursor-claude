@@ -38,13 +38,52 @@ export const SAMPLING_BODY_KEYS = ['temperature', 'top_p', 'top_k'] as const
 export const CLAUDE_CODE_SYSTEM_MARKER =
   "You are Claude Code, Anthropic's official CLI for Claude."
 
-// The proxy pins max_tokens for non-claude-code callers because Cursor and similar
-// clients rarely send a conservative cap and Anthropic's upstream rejects excessive
-// values depending on the model family.
-export function defaultMaxTokensForModel(model: string): number | null {
+// Models with a 128K output limit: the Claude 5 family, Opus 4.6-4.8 and
+// Sonnet 4.6.
+const MAX_OUTPUT_128K =
+  /^claude-(opus|sonnet|haiku|fable|mythos)-5(-|$)|^claude-opus-4-[678](-|$)|^claude-sonnet-4-6(-|$)/
+
+// The proxy pins max_tokens for non-claude-code callers because Cursor and
+// similar clients don't send a cap sized for the model.
+//
+// Thinking counts against max_tokens, and on hard agent turns the newest
+// models can think past 32K tokens; a turn that hits the cap mid-thought ends
+// with no text and no tool call, and the Cursor agent stops. Streamed
+// requests therefore get the model's full output limit (only tokens actually
+// generated are used). Non-streamed requests keep smaller caps so a single
+// response stays well inside HTTP timeouts.
+export function defaultMaxTokensForModel(
+  model: string,
+  streaming = false,
+): number | null {
+  if (streaming && MAX_OUTPUT_128K.test(model)) return 128_000
   if (model.includes('opus')) return 32_000
   if (model.includes('sonnet')) return 64_000
+  if (/^claude-(fable|mythos|haiku-5)/.test(model)) return 32_000
   return null
+}
+
+// Anthropic stop_reason -> OpenAI finish_reason. Passing Anthropic values
+// through (e.g. "max_tokens") leaves OpenAI clients unable to tell a cut-off
+// reply from a finished one.
+export function toOpenAIFinishReason(
+  stopReason: string | null | undefined,
+): string | null {
+  switch (stopReason) {
+    case null:
+    case undefined:
+      return null
+    case 'tool_use':
+      return 'tool_calls'
+    case 'max_tokens':
+    case 'model_context_window_exceeded':
+      return 'length'
+    case 'refusal':
+      return 'content_filter'
+    default:
+      // end_turn, stop_sequence, pause_turn and anything newer.
+      return 'stop'
+  }
 }
 
 export const OAUTH_SCOPES = 'org:create_api_key user:profile user:inference'

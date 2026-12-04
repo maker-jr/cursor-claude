@@ -66,14 +66,14 @@ describe('convertNonStreamingResponse', () => {
     })
   })
 
-  it('passes through unknown stop_reason values', () => {
+  it('maps max_tokens to OpenAI length', () => {
     const out = convertNonStreamingResponse({
       id: 'msg_q',
       model: 'claude-sonnet-4-20250514',
       content: [{ type: 'text', text: 'x' }],
       stop_reason: 'max_tokens',
     })
-    expect(out.choices[0].finish_reason).toBe('max_tokens')
+    expect(out.choices[0].finish_reason).toBe('length')
   })
 
   it('combines text and tool_use blocks in multi-block response', () => {

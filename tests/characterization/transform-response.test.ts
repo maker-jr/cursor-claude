@@ -61,7 +61,7 @@ describe('characterization: convertNonStreamingResponse', () => {
     expect(choice.finish_reason).toBe('tool_calls')
   })
 
-  it('preserves unknown stop_reason values passthrough', () => {
+  it('maps max_tokens to OpenAI length', () => {
     const result = convertNonStreamingResponse({
       id: 'msg_weird',
       model: 'claude-opus-4-20250514',
@@ -69,6 +69,6 @@ describe('characterization: convertNonStreamingResponse', () => {
       stop_reason: 'max_tokens',
       usage: { input_tokens: 1, output_tokens: 1 },
     })
-    expect(result.choices[0].finish_reason).toBe('max_tokens')
+    expect(result.choices[0].finish_reason).toBe('length')
   })
 })

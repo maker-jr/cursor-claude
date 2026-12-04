@@ -1,3 +1,4 @@
+import { toOpenAIFinishReason } from './policies'
 import type {
   AnthropicStreamEvent,
   OpenAIStreamChunk,
@@ -512,12 +513,7 @@ function transformToOpenAI(
         {
           index: 0,
           delta: {},
-          finish_reason:
-            data.delta.stop_reason === 'end_turn'
-              ? 'stop'
-              : data.delta.stop_reason === 'tool_use'
-              ? 'tool_calls'
-              : data.delta.stop_reason,
+          finish_reason: toOpenAIFinishReason(data.delta.stop_reason),
         },
       ],
     }
