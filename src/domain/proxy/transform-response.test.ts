@@ -106,7 +106,7 @@ describe("convertNonStreamingResponse 'details' mode", () => {
       'details',
     )
     expect(out.choices[0].message.content).toBe(
-      '<details>\n<summary>Thinking</summary>\n\nplan\n\n</details>\n\nAnswer.',
+      '<details>\n<summary>Thinking</summary>\n\n> plan\n\n</details>\n\nAnswer.',
     )
   })
 })

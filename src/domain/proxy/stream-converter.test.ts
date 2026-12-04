@@ -237,7 +237,32 @@ describe('stream converter', () => {
       .map((r) => r.data!.choices[0]?.delta.content ?? '')
       .join('')
     expect(text).toBe(
-      '<details>\n<summary>Thinking</summary>\n\nLine one.\nLine two.\n\n</details>\n\nAnswer.',
+      '<details>\n<summary>Thinking</summary>\n\n> Line one.\n> Line two.\n\n</details>\n\nAnswer.',
+    )
+  })
+  it("keeps consecutive thinking blocks inside one quote in 'details' mode", () => {
+    const ev = (o: unknown) => `data: ${JSON.stringify(o)}\n\n`
+    const state = createConverterState({ reasoningFormat: 'details' })
+    const results = processChunk(
+      state,
+      [
+        ev({ type: 'message_start', message: { id: 'msg_1', model: 'claude-opus-5-5' } }),
+        ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }),
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'First.' } }),
+        ev({ type: 'content_block_stop', index: 0 }),
+        ev({ type: 'content_block_start', index: 1, content_block: { type: 'thinking', thinking: '' } }),
+        ev({ type: 'content_block_delta', index: 1, delta: { type: 'thinking_delta', thinking: 'Second.' } }),
+        ev({ type: 'content_block_stop', index: 1 }),
+        ev({ type: 'content_block_start', index: 2, content_block: { type: 'text', text: '' } }),
+        ev({ type: 'content_block_delta', index: 2, delta: { type: 'text_delta', text: 'Answer.' } }),
+      ].join(''),
+    )
+    const text = results
+      .filter((r) => r.type === 'chunk')
+      .map((r) => r.data!.choices[0]?.delta.content ?? '')
+      .join('')
+    expect(text).toBe(
+      '<details>\n<summary>Thinking</summary>\n\n> First.\n> \n> Second.\n\n</details>\n\nAnswer.',
     )
   })
 })

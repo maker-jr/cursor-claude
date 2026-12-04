@@ -31,8 +31,8 @@ interface MetricsData {
 //   - 'think': inline in `content`, wrapped in <think>…</think> (clients that
 //     render or hide think tags themselves).
 //   - 'details': inline in `content` as a collapsible HTML
-//     <details><summary>Thinking</summary>…</details> block (for Markdown
-//     renderers that support it).
+//     <details><summary>Thinking</summary>…</details> block holding a
+//     Markdown blockquote (renders in Cursor).
 //   - 'reasoning': both `reasoning_content` and OpenRouter-style `reasoning`
 //     delta fields.
 //   - 'off': dropped.
@@ -48,7 +48,9 @@ export const THINK_OPEN = '<think>\n'
 export const THINK_CLOSE = '\n</think>\n\n'
 export const QUOTE_OPEN = '> **Thinking**\n> '
 export const QUOTE_CLOSE = '\n\n'
-export const DETAILS_OPEN = '<details>\n<summary>Thinking</summary>\n\n'
+// The thinking inside is a blockquote, so it reads differently from the
+// reply when expanded.
+export const DETAILS_OPEN = '<details>\n<summary>Thinking</summary>\n\n> '
 export const DETAILS_CLOSE = '\n\n</details>\n\n'
 
 function inlineMarkers(format: ReasoningFormat): { open: string; close: string } {
@@ -569,7 +571,7 @@ function transformToOpenAI(
         // A fresh section needs no leading separator.
         text = text.replace(/^\n\n/, '')
       }
-      if (state.reasoningFormat === 'quote') {
+      if (state.reasoningFormat !== 'think') {
         // Keep every line inside the blockquote.
         text = text.replace(/\n/g, '\n> ')
       }

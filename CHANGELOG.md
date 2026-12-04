@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-04
+
+### Changed
+
+- **`CURSOR_CLAUDE_REASONING=details` shows the thinking as a blockquote inside the collapsible block**, so expanded thinking looks different from the reply. 1.8.0 was tagged but not published to npm; this is the first npm release with the 1.8.0 changes.
+
+[1.8.1]: https://github.com/maker-jr/cursor-claude/releases/tag/v1.8.1
+
 ## [1.8.0] - 2026-12-04
 
 ### Added
